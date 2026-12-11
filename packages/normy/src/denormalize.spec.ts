@@ -113,4 +113,17 @@ describe('denormalize', () => {
       { id: '3', bestFriend: { id: '3' } },
     ]);
   });
+
+  it('filters fields by the used keys given with each call', () => {
+    const objects = { '@@1': { id: '1', a: 1, b: 2 } };
+
+    expect(denormalize('@@1', objects, { '': ['id', 'a'] })).toEqual({
+      id: '1',
+      a: 1,
+    });
+    expect(denormalize('@@1', objects, { '': ['id', 'b'] })).toEqual({
+      id: '1',
+      b: 2,
+    });
+  });
 });
