@@ -36,19 +36,17 @@ const stipFromDeps = (
   return data;
 };
 
-export const getDependencies = (
+const collectDependencies = (
   data: Data,
   queryKey: string,
-  config = defaultConfig,
-  usedKeys?: UsedKeys,
-  arrayTypes?: string[],
-  path = '',
-  parentObj?: DataObject,
-  parentObjKey?: string,
-): [DataObject[], UsedKeys, string[]] => {
-  usedKeys = usedKeys || {};
-  arrayTypes = arrayTypes || [];
-
+  config: Required<NormalizerConfig>,
+  usedKeys: UsedKeys,
+  arrayTypes: string[],
+  path: string,
+  parentObj: DataObject | undefined,
+  parentObjKey: string | undefined,
+  dependencies: DataObject[],
+): void => {
   if (Array.isArray(data)) {
     const arrayType = config.getArrayType({
       array: data as DataObject[],
@@ -61,54 +59,71 @@ export const getDependencies = (
       arrayTypes.push(arrayType);
     }
 
-    return [
-      (data as DataObject[]).reduce(
-        (prev: DataObject[], current: Data) => [
-          ...prev,
-          ...getDependencies(
-            current,
-            queryKey,
-            config,
-            usedKeys,
-            arrayTypes,
-            path,
-          )[0],
-        ],
-        [] as DataObject[],
-      ),
-      usedKeys,
-      arrayTypes,
-    ];
+    for (const current of data as Data[]) {
+      collectDependencies(
+        current,
+        queryKey,
+        config,
+        usedKeys,
+        arrayTypes,
+        path,
+        undefined,
+        undefined,
+        dependencies,
+      );
+    }
+    return;
   }
 
   if (data !== null && typeof data === 'object' && !(data instanceof Date)) {
     if (config.getNormalizationObjectKey(data) !== undefined) {
       usedKeys[path] = Object.keys(data);
+      dependencies.push(data);
     }
 
-    return [
-      Object.entries(data).reduce(
-        (prev, [k, v]) => [
-          ...prev,
-          ...getDependencies(
-            v,
-            queryKey,
-            config,
-            usedKeys,
-            arrayTypes,
-            `${path}.${k}`,
-            data,
-            k,
-          )[0],
-        ],
-        config.getNormalizationObjectKey(data) !== undefined ? [data] : [],
-      ),
-      usedKeys,
-      arrayTypes,
-    ];
+    for (const [k, v] of Object.entries(data)) {
+      collectDependencies(
+        v,
+        queryKey,
+        config,
+        usedKeys,
+        arrayTypes,
+        `${path}.${k}`,
+        data,
+        k,
+        dependencies,
+      );
+    }
   }
+};
 
-  return [[], usedKeys, arrayTypes];
+export const getDependencies = (
+  data: Data,
+  queryKey: string,
+  config = defaultConfig,
+  usedKeys?: UsedKeys,
+  arrayTypes?: string[],
+  path = '',
+  parentObj?: DataObject,
+  parentObjKey?: string,
+): [DataObject[], UsedKeys, string[]] => {
+  usedKeys = usedKeys || {};
+  arrayTypes = arrayTypes || [];
+  // Collected into one array: copying the dependencies found so far at every
+  // level takes time quadratic in their number
+  const dependencies: DataObject[] = [];
+  collectDependencies(
+    data,
+    queryKey,
+    config,
+    usedKeys,
+    arrayTypes,
+    path,
+    parentObj,
+    parentObjKey,
+    dependencies,
+  );
+  return [dependencies, usedKeys, arrayTypes];
 };
 
 export const normalize = (

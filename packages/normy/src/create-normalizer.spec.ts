@@ -1708,6 +1708,52 @@ describe('createNormalizer', () => {
         },
       ]);
     });
+
+    it("keeps the references of the unchanged parts of a query's data", () => {
+      const normalizer = createNormalizer();
+      const data = [
+        { id: '1', name: 'name 1', tags: ['a'], created: new Date(1) },
+        { id: '2', name: 'name 2', tags: ['b'], created: new Date(2) },
+      ];
+      normalizer.setQuery('query', data);
+
+      const [update] = normalizer.getQueriesToUpdate({
+        id: '1',
+        name: 'name 1 updated',
+        // equal, but another instance
+        created: new Date(1),
+      });
+      const updated = update.data as typeof data;
+
+      expect(updated).toEqual([
+        { id: '1', name: 'name 1 updated', tags: ['a'], created: new Date(1) },
+        { id: '2', name: 'name 2', tags: ['b'], created: new Date(2) },
+      ]);
+      expect(updated[1]).toBe(data[1]);
+      expect(updated[0].tags).toBe(data[0].tags);
+      expect(updated[0].created).toBe(data[0].created);
+    });
+
+    it('denormalizes a query in full without structural sharing', () => {
+      const normalizer = createNormalizer({ structuralSharing: false });
+      const data = [
+        { id: '1', name: 'name 1' },
+        { id: '2', name: 'name 2' },
+      ];
+      normalizer.setQuery('query', data);
+
+      const [update] = normalizer.getQueriesToUpdate({
+        id: '1',
+        name: 'name 1 updated',
+      });
+      const updated = update.data as typeof data;
+
+      expect(updated).toEqual([
+        { id: '1', name: 'name 1 updated' },
+        { id: '2', name: 'name 2' },
+      ]);
+      expect(updated[1]).not.toBe(data[1]);
+    });
   });
 
   describe('clearNormalizedData', () => {

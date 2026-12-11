@@ -3,7 +3,7 @@ import {
   addOrRemoveQueriesWithArrays,
 } from './add-or-remove-dependencies';
 import { defaultConfig } from './default-config';
-import { denormalize } from './denormalize';
+import { denormalize, denormalizeReusing } from './denormalize';
 import { getDependenciesDiff } from './get-dependencies-diff';
 import { getId } from './get-id';
 import {
@@ -268,10 +268,11 @@ export const createNormalizer = (
     return [
       ...queriesWithOnlyMutation.map(queryKey => ({
         queryKey,
-        data: denormalize(
+        data: denormalizeReusing(
           normalizedData.queries[queryKey].data,
           normalizedDataWithMutation,
           normalizedData.queries[queryKey].usedKeys,
+          currentDataReferences[queryKey],
         ),
       })),
       ...foundQueriesWithArrayOperations.map(queryKey => ({
