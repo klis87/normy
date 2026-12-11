@@ -6,6 +6,7 @@
     "lint": "lerna run lint",
     "lint-examples": "eslint 'examples/**/src/**'",
     "test": "lerna run test",
+    "bench": "pnpm --filter @normy/core --filter @normy/query-core run build:commonjs && node benchmarks/index.mjs",
     "test:cover": "jest --coverage packages/*/src",
     "coveralls": "cat ./coverage/lcov.info | coveralls",
     "prettify": "prettier --write '{packages,examples}/**/*.{js,jsx,ts,tsx,md}'"
