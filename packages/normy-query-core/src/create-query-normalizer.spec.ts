@@ -679,4 +679,35 @@ describe('createQueryNormalizer', () => {
     expect(error1).toEqual(error2);
     expect(status1).toEqual(status2);
   });
+
+  it("doesn't normalize again the data it writes for an update", async () => {
+    const client = new QueryClient();
+    const normalizer = createQueryNormalizer(client);
+    normalizer.subscribe();
+    await client.prefetchQuery({
+      queryKey: ['books'],
+      queryFn: () =>
+        Promise.resolve([
+          { id: '1', name: 'Name 1' },
+          { id: '2', name: 'Name 2' },
+        ]),
+    });
+    const { queries, dependentQueries } = normalizer.getNormalizedData();
+
+    normalizer.setNormalizedData({ id: '1', name: 'Name 1 updated' });
+
+    expect(client.getQueryData(['books'])).toEqual([
+      { id: '1', name: 'Name 1 updated' },
+      { id: '2', name: 'Name 2' },
+    ]);
+    // the query's normalized shape is kept, and the object updated
+    expect(normalizer.getNormalizedData().queries).toBe(queries);
+    expect(normalizer.getNormalizedData().dependentQueries).toBe(
+      dependentQueries,
+    );
+    expect(normalizer.getObjectById('1')).toEqual({
+      id: '1',
+      name: 'Name 1 updated',
+    });
+  });
 });
