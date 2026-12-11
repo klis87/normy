@@ -1,7 +1,7 @@
 import { arrayHelpers, createArrayHelpers } from './array-helpers';
 import { createNormalizer } from './create-normalizer';
 import { getId } from './get-id';
-import { DataObject } from './types';
+import { Data, DataObject, NormalizerConfig } from './types';
 
 describe('createNormalizer', () => {
   describe('setQuery', () => {
@@ -1707,6 +1707,227 @@ describe('createNormalizer', () => {
           },
         },
       ]);
+    });
+
+    it("keeps the references of the unchanged parts of a query's data", () => {
+      const normalizer = createNormalizer();
+      const data = [
+        { id: '1', name: 'name 1', tags: ['a'], created: new Date(1) },
+        { id: '2', name: 'name 2', tags: ['b'], created: new Date(2) },
+      ];
+      normalizer.setQuery('query', data);
+
+      const [update] = normalizer.getQueriesToUpdate({
+        id: '1',
+        name: 'name 1 updated',
+        // equal, but another instance
+        created: new Date(1),
+      });
+      const updated = update.data as typeof data;
+
+      expect(updated).toEqual([
+        { id: '1', name: 'name 1 updated', tags: ['a'], created: new Date(1) },
+        { id: '2', name: 'name 2', tags: ['b'], created: new Date(2) },
+      ]);
+      expect(updated[1]).toBe(data[1]);
+      expect(updated[0].tags).toBe(data[0].tags);
+      expect(updated[0].created).toBe(data[0].created);
+    });
+
+    it('denormalizes a query in full without structural sharing', () => {
+      const normalizer = createNormalizer({ structuralSharing: false });
+      const data = [
+        { id: '1', name: 'name 1' },
+        { id: '2', name: 'name 2' },
+      ];
+      normalizer.setQuery('query', data);
+
+      const [update] = normalizer.getQueriesToUpdate({
+        id: '1',
+        name: 'name 1 updated',
+      });
+      const updated = update.data as typeof data;
+
+      expect(updated).toEqual([
+        { id: '1', name: 'name 1 updated' },
+        { id: '2', name: 'name 2' },
+      ]);
+      expect(updated[1]).not.toBe(data[1]);
+    });
+  });
+
+  /**
+   * A normalizer with an adapter's write: `writeQuery` stores each query's data
+   * in `cache`, and reports it back with `setQuery`, as a query cache listener
+   * would.
+   */
+  const setup = (config?: NormalizerConfig) => {
+    const normalizer = createNormalizer(config);
+    const cache: Record<string, Data> = {};
+    const setQuery = (queryKey: string, data: Data) => {
+      cache[queryKey] = data;
+      normalizer.setQuery(queryKey, data);
+    };
+    const updateQueries = (mutationData: Data) =>
+      normalizer.updateQueries(mutationData, setQuery);
+    return { normalizer, cache, setQuery, updateQueries };
+  };
+
+  describe('updateQueries', () => {
+    it('writes the new data of every query holding an updated object', () => {
+      const { cache, setQuery, updateQueries } = setup();
+      setQuery('one', { id: '1', name: 'a' });
+      setQuery('list', [
+        { id: '1', name: 'a' },
+        { id: '2', name: 'b' },
+      ]);
+      setQuery('other', { id: '2', name: 'b' });
+
+      updateQueries({ id: '1', name: 'c' });
+
+      expect(cache.one).toEqual({ id: '1', name: 'c' });
+      expect(cache.list).toEqual([
+        { id: '1', name: 'c' },
+        { id: '2', name: 'b' },
+      ]);
+      expect(cache.other).toEqual({ id: '2', name: 'b' });
+    });
+
+    it('stores the updated fields, without normalizing the written data again', () => {
+      const { normalizer, setQuery, updateQueries } = setup();
+      setQuery('list', [{ id: '1', name: 'a', nested: { x: 1 } }]);
+      const { queries, dependentQueries } = normalizer.getNormalizedData();
+
+      updateQueries({ id: '1', name: 'c', nested: { x: 2 } });
+
+      const normalizedData = normalizer.getNormalizedData();
+      expect(normalizedData.objects['@@1']).toEqual({
+        id: '1',
+        name: 'c',
+        nested: { x: 2 },
+      });
+      // the query's normalized shape is kept as it was
+      expect(normalizedData.queries).toBe(queries);
+      expect(normalizedData.dependentQueries).toBe(dependentQueries);
+    });
+
+    it("doesn't store fields that no query holds", () => {
+      const { normalizer, setQuery, updateQueries } = setup();
+      setQuery('one', { id: '1', name: 'a' });
+
+      updateQueries({ id: '1', name: 'c', other: true });
+
+      expect(normalizer.getObjectById('1')).toEqual({ id: '1', name: 'c' });
+    });
+
+    it('keeps the written data as the reference to skip normalizing later', () => {
+      const { normalizer, setQuery, updateQueries, cache } = setup();
+      setQuery('one', { id: '1', name: 'a' });
+      updateQueries({ id: '1', name: 'c' });
+      const { queries } = normalizer.getNormalizedData();
+
+      // the same data, as a listener might report it again
+      normalizer.setQuery('one', cache.one);
+
+      expect(normalizer.getNormalizedData().queries).toBe(queries);
+    });
+
+    it('normalizes the written data again when a reference between objects changes', () => {
+      const { normalizer, cache, setQuery, updateQueries } = setup();
+      setQuery('one', { id: '1', child: { id: 'c1', name: 'x' } });
+
+      updateQueries({ id: '1', child: { id: 'c2', name: 'y' } });
+
+      expect(cache.one).toEqual({ id: '1', child: { id: 'c2', name: 'y' } });
+      const { dependentQueries } = normalizer.getNormalizedData();
+      expect(dependentQueries['@@c2']).toEqual(['one']);
+      expect(dependentQueries['@@c1']).toBeUndefined();
+    });
+
+    it('normalizes the written data again for queries with array operations', () => {
+      const { normalizer, cache, setQuery, updateQueries } = setup({
+        getArrayType: ({ queryKey }) =>
+          queryKey === 'list' ? 'items' : undefined,
+      });
+      setQuery('list', [{ id: '1', name: 'a' }]);
+
+      updateQueries(arrayHelpers.append({ id: '2', name: 'b' }, 'items'));
+
+      expect(cache.list).toEqual([
+        { id: '1', name: 'a' },
+        { id: '2', name: 'b' },
+      ]);
+      expect(normalizer.getNormalizedData().dependentQueries['@@2']).toEqual([
+        'list',
+      ]);
+    });
+
+    it('normalizes the written data again when a reference moves to another path', () => {
+      const { cache, setQuery, updateQueries } = setup();
+      setQuery('one', {
+        id: '1',
+        details: { left: { id: 'c', name: 'x' }, right: null },
+      });
+
+      updateQueries({
+        id: '1',
+        details: { left: null, right: { id: 'c', name: 'x' } },
+      });
+      // another query holds more of c's fields, then c changes
+      setQuery('other', { id: 'c', name: 'x', secret: 's' });
+      updateQueries({ id: 'c', name: 'y' });
+
+      // as normy does without updateQueries: the moved reference keeps the
+      // fields it was written with
+      expect(cache.one).toEqual({
+        id: '1',
+        details: { left: null, right: { id: 'c', name: 'y' } },
+      });
+    });
+
+    it('normalizes the written data again with getArrayType, as it may add arrays', () => {
+      const { cache, setQuery, updateQueries } = setup({
+        getArrayType: ({ arrayKey }) =>
+          arrayKey === 'items' ? 'items' : undefined,
+      });
+      setQuery('one', { id: '1', items: null });
+
+      updateQueries({ id: '1', items: [] });
+      updateQueries(arrayHelpers.append({ id: '2' }, 'items'));
+
+      expect(cache.one).toEqual({ id: '1', items: [{ id: '2' }] });
+    });
+
+    it('normalizes data that a write sets for another query', () => {
+      const { normalizer, setQuery } = setup();
+      setQuery('one', { id: '1', name: 'a' });
+
+      normalizer.updateQueries({ id: '1', name: 'c' }, queryKey => {
+        // e.g. a listener that writes another query in reaction
+        normalizer.setQuery('other', { id: '3', name: 'z' });
+        normalizer.setQuery(queryKey, { id: '1', name: 'c' });
+      });
+
+      expect(normalizer.getNormalizedData().dependentQueries['@@3']).toEqual([
+        'other',
+      ]);
+    });
+
+    it('still skips normalizing a query written after a nested update', () => {
+      const { normalizer, setQuery } = setup();
+      setQuery('one', { id: '1', name: 'a' });
+      setQuery('two', { id: '2', name: 'b' });
+      const { queries } = normalizer.getNormalizedData();
+
+      normalizer.updateQueries({ id: '1', name: 'c' }, (queryKey, data) => {
+        // e.g. a listener that updates other objects in reaction
+        normalizer.updateQueries({ id: '2', name: 'd' }, setQuery);
+        setQuery(queryKey, data);
+      });
+
+      expect(normalizer.getNormalizedData().queries).toBe(queries);
+      expect(normalizer.getObjectById('1')).toEqual({ id: '1', name: 'c' });
+      expect(normalizer.getObjectById('2')).toEqual({ id: '2', name: 'd' });
     });
   });
 

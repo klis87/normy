@@ -21,10 +21,10 @@ const updateQueriesFromMutationData = (
   normalizer: ReturnType<typeof createNormalizer>,
   queryClient: QueryClient,
 ) => {
-  const queriesToUpdate = normalizer.getQueriesToUpdate(mutationData);
-
-  queriesToUpdate.forEach(query => {
-    const queryKey = JSON.parse(query.queryKey) as QueryKey;
+  // Writes through updateQueries, so that the normalizer doesn't normalize
+  // again the data it writes, when the query cache listener reports it back
+  normalizer.updateQueries(mutationData, (queryKeyString, data) => {
+    const queryKey = JSON.parse(queryKeyString) as QueryKey;
     const cachedQuery = queryClient.getQueryCache().find({ queryKey });
 
     // react-query resets some state when setQueryData() is called.
@@ -38,7 +38,7 @@ const updateQueriesFromMutationData = (
     const error = cachedQuery?.state.error;
     const status = cachedQuery?.state.status;
 
-    queryClient.setQueryData(queryKey, () => query.data, {
+    queryClient.setQueryData(queryKey, () => data, {
       updatedAt: dataUpdatedAt,
     });
 
